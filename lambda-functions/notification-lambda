@@ -1,0 +1,81 @@
+import boto3
+import json
+import os
+from datetime import datetime
+
+sns_client = boto3.client('sns')
+
+# Throws an error immediately on deployment if missing, which is great practice
+SNS_TOPIC_ARN = os.environ['SNS_TOPIC_ARN']
+
+def lambda_handler(event, context):
+    print(f"Received event: {json.dumps(event)}")
+    
+    # 1. Extract Glue job details from EventBridge event
+    detail = event.get('detail', {})
+    job_name = detail.get('jobName', 'Unknown Job')
+    
+    # FIX: AWS uses 'state', not 'jobRunState'
+    job_state = detail.get('state', 'UNKNOWN') 
+    job_run_id = detail.get('jobRunId', 'N/A')
+    
+    # FIX: EventBridge provides event time at the top envelope level
+    event_time = event.get('time', datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC'))
+    
+    # Build message based on job state
+    if job_state == 'SUCCEEDED':
+        subject = f"✅ Glue Job Succeeded: {job_name}"
+        message = f"""
+Glue Job Notification
+=====================
+Status     : ✅ SUCCEEDED
+Job Name   : {job_name}
+Job Run ID : {job_run_id}
+Timestamp  : {event_time}
+
+Your ETL pipeline ran successfully!
+        """
+    elif job_state == 'FAILED':
+        # AWS Glue places the error reason in the 'message' key inside 'detail'
+        error_message = detail.get('message', 'No error details available')
+        subject = f"❌ Glue Job Failed: {job_name}"
+        message = f"""
+Glue Job Notification
+=====================
+Status     : ❌ FAILED
+Job Name   : {job_name}
+Job Run ID : {job_run_id}
+Error      : {error_message}
+Timestamp  : {event_time}
+
+Please check CloudWatch logs for details.
+        """
+    else:
+        subject = f"⚠️ Glue Job {job_state}: {job_name}"
+        message = f"""
+Glue Job Notification
+=====================
+Status     : {job_state}
+Job Name   : {job_name}
+Job Run ID : {job_run_id}
+Timestamp  : {event_time}
+        """
+    
+    # Publish to SNS
+    response = sns_client.publish(
+        TopicArn=SNS_TOPIC_ARN,
+        Subject=subject,
+        Message=message.strip()
+    )
+    
+    print(f"SNS publish response: {response['MessageId']}")
+    
+    return {
+        'statusCode': 200,
+        'body': json.dumps({
+            'message': 'Notification sent successfully',
+            'messageId': response['MessageId'],
+            'jobName': job_name,
+            'jobState': job_state
+        })
+    }

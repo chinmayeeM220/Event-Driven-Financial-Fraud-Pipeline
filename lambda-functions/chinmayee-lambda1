@@ -1,0 +1,22 @@
+import boto3
+import json
+
+client = boto3.client('glue')
+
+def lambda_handler(event, context):
+    print("lambda function is triggered::::")
+    print(event)
+    for i in event['Records']:
+        s3_event = json.loads(i['body'])
+        if 'Event' in s3_event and s3_event['Event'] == 's3:TestEvent':
+            print("Test Event")
+        else:
+            for j in s3_event['Records']:
+                sourcebucket=j['s3']['bucket']['name']
+                sourcefilename=j['s3']['object']['key']
+                # input_file="s3://"+sourcebucket+"/"+sourcefilename
+                input_file = sourcefilename
+                print("The input File received is:",input_file)
+                #for i in event['Records']:
+                response = client.start_job_run(JobName='chinmayee-gluejob-1',Arguments={'--input_file':input_file })
+                return response
